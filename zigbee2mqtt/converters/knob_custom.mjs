@@ -22,6 +22,19 @@ export default [
             m.battery({voltage: true}),
             // Basic cluster, custom attribute 0xff04 (int8): radio transmit power.
             // The knob sleeps: turn it while changing the value, so that it is awake to take it.
+            // Basic cluster, custom attribute 0xff05 (uint16): time between two commands while turning.
+            m.numeric({
+                name: "send_interval",
+                unit: "ms",
+                cluster: "genBasic",
+                attribute: {ID: 0xff05, type: 0x21},
+                valueMin: 0,
+                valueMax: 1000,
+                valueStep: 10,
+                description: "Time between two commands while the knob is turned; the detents in between are added up. " +
+                    "0 = every detent at once. Default 150. Turn the knob while changing it.",
+                entityCategory: "config",
+            }),
             m.numeric({
                 name: "tx_power",
                 unit: "dBm",

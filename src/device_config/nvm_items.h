@@ -28,5 +28,6 @@
 #define NV_ITEM_MULTI_PRESS_RESET_COUNT    33
 #define NV_ITEM_POLL_CONTROL_CONFIG        34
 #define NV_ITEM_TX_POWER                   35
+#define NV_ITEM_ENCODER_SEND_INTERVAL      36
 
 #endif /* DEVICE_CONFIG_NVM_ITEMS_H_ */

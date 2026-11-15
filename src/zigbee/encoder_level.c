@@ -1,4 +1,5 @@
 #include "encoder_level.h"
+#include "device_config/device_params_nv.h"
 #include "consts.h"
 #include "hal/system.h"
 #include "hal/tasks.h"
@@ -7,7 +8,8 @@
 #include "zigbee_commands.h"
 
 /*
- * While the knob is turned a command goes out at a fixed cadence, every ENCODER_SEND_INTERVAL_MS,
+ * While the knob is turned a command goes out at a fixed cadence, every g_encoder_send_interval_ms
+ * (Basic cluster attribute 0xff05; 0 = one command per detent, at once),
  * carrying the level units of all detents since the previous one; the first detent after a pause
  * goes out at once. The step size per detent follows the turning speed, so the size of each
  * command is the speed. A fixed cadence keeps the receiver from falling behind: one command per
@@ -32,9 +34,6 @@ static const encoder_speed_t encoder_speeds[] = {
 #endif
 #ifndef ENCODER_STAY_AWAKE_MS
 #define ENCODER_STAY_AWAKE_MS            3000 // no sleep while the knob is being turned
-#endif
-#ifndef ENCODER_SEND_INTERVAL_MS
-#define ENCODER_SEND_INTERVAL_MS         150
 #endif
 #ifndef ENCODER_TRANSITION_TIME
 #define ENCODER_TRANSITION_TIME          2   // 1/10 s: the lamp fades over this time, which hides the steps
@@ -120,10 +119,12 @@ void encoder_level_on_step(void *param, int8_t detents) {
     pending_units += (int16_t)direction * step * count;
 
     uint32_t since_send = now - last_send_ms;
-    if (!sent_once || since_send >= ENCODER_SEND_INTERVAL_MS) {
+    uint16_t interval_ms = g_encoder_send_interval_ms;
+
+    if (!sent_once || interval_ms == 0 || since_send >= interval_ms) {
         hal_tasks_unschedule(&flush_task);
         encoder_level_flush(NULL);
     } else {
-        hal_tasks_schedule(&flush_task, ENCODER_SEND_INTERVAL_MS - since_send);
+        hal_tasks_schedule(&flush_task, interval_ms - since_send);
     }
 }

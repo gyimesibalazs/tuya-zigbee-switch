@@ -6,6 +6,7 @@
 uint8_t g_multi_press_reset_count = 10;
 int8_t  g_tx_power_dbm            = TX_POWER_MAX_DBM;
 uint8_t g_tx_power_stored         = 0;
+uint16_t g_encoder_send_interval_ms = ENCODER_SEND_INTERVAL_DEFAULT_MS;
 
 void device_params_load_from_nv(void) {
     uint8_t          value;
@@ -24,6 +25,20 @@ void device_params_load_from_nv(void) {
         g_tx_power_stored = 1;
         hal_zigbee_set_tx_power(dbm);
     }
+
+    uint16_t interval;
+    st = hal_nvm_read(NV_ITEM_ENCODER_SEND_INTERVAL, sizeof(interval), (uint8_t *)&interval);
+    if (st == HAL_NVM_SUCCESS && interval <= ENCODER_SEND_INTERVAL_MAX_MS) {
+        g_encoder_send_interval_ms = interval;
+    }
+}
+
+void device_params_set_encoder_send_interval(uint16_t ms) {
+    if (ms > ENCODER_SEND_INTERVAL_MAX_MS) {
+        ms = ENCODER_SEND_INTERVAL_MAX_MS;
+    }
+    g_encoder_send_interval_ms = ms;
+    hal_nvm_write(NV_ITEM_ENCODER_SEND_INTERVAL, sizeof(ms), (uint8_t *)&ms);
 }
 
 void device_params_set_tx_power(int8_t dbm) {

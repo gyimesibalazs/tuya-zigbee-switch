@@ -27,4 +27,16 @@ void device_params_load_from_nv(void);
 void device_params_set_multi_press_reset_count(uint8_t value);
 void device_params_set_tx_power(int8_t dbm);
 
+/*
+ * Global device parameter: rotary encoder, time between two commands while the knob is turned (ms).
+ * The detents in between are added up into the next command. 0 = every detent at once.
+ * Default ENCODER_SEND_INTERVAL_DEFAULT_MS, at most ENCODER_SEND_INTERVAL_MAX_MS, persisted in NVM.
+ */
+#define ENCODER_SEND_INTERVAL_DEFAULT_MS    150
+#define ENCODER_SEND_INTERVAL_MAX_MS        1000
+
+extern uint16_t g_encoder_send_interval_ms;
+
+void device_params_set_encoder_send_interval(uint16_t ms);
+
 #endif /* DEVICE_CONFIG_DEVICE_PARAMS_NV_H_ */
