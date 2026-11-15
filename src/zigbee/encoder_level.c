@@ -7,9 +7,12 @@
 #include "zigbee_commands.h"
 
 /*
- * Every detent is sent at once. Only when detents come faster than the radio can send them
- * (ENCODER_MIN_SEND_INTERVAL_MS) the ones in between are added up and go out together in the
- * next command, so nothing is lost and nothing waits for the knob to stop.
+ * While the knob is turned a command goes out at a fixed cadence, every ENCODER_SEND_INTERVAL_MS,
+ * carrying the level units of all detents since the previous one; the first detent after a pause
+ * goes out at once. The step size per detent follows the turning speed, so the size of each
+ * command is the speed. A fixed cadence keeps the receiver from falling behind: one command per
+ * detent (up to 12 per second on a quick turn) built a queue in Home Assistant, and the lamp only
+ * caught up after the knob had stopped.
  */
 /* Level units per detent (254 = full range), chosen by the time since the previous detent:
  * slow turning gives fine steps, a quick flick crosses the whole range. */
@@ -30,8 +33,8 @@ static const encoder_speed_t encoder_speeds[] = {
 #ifndef ENCODER_STAY_AWAKE_MS
 #define ENCODER_STAY_AWAKE_MS            3000 // no sleep while the knob is being turned
 #endif
-#ifndef ENCODER_MIN_SEND_INTERVAL_MS
-#define ENCODER_MIN_SEND_INTERVAL_MS     40
+#ifndef ENCODER_SEND_INTERVAL_MS
+#define ENCODER_SEND_INTERVAL_MS         150
 #endif
 #ifndef ENCODER_TRANSITION_TIME
 #define ENCODER_TRANSITION_TIME          2   // 1/10 s: the lamp fades over this time, which hides the steps
@@ -117,10 +120,10 @@ void encoder_level_on_step(void *param, int8_t detents) {
     pending_units += (int16_t)direction * step * count;
 
     uint32_t since_send = now - last_send_ms;
-    if (!sent_once || since_send >= ENCODER_MIN_SEND_INTERVAL_MS) {
+    if (!sent_once || since_send >= ENCODER_SEND_INTERVAL_MS) {
         hal_tasks_unschedule(&flush_task);
         encoder_level_flush(NULL);
     } else {
-        hal_tasks_schedule(&flush_task, ENCODER_MIN_SEND_INTERVAL_MS - since_send);
+        hal_tasks_schedule(&flush_task, ENCODER_SEND_INTERVAL_MS - since_send);
     }
 }
