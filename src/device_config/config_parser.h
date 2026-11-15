@@ -19,4 +19,7 @@ void parse_config();
 void init_reporting();
 void handle_version_changes();
 
+/* Call from the main loop: hands over what the peripherals collected in interrupts. */
+void peripherals_poll(void);
+
 #endif

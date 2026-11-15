@@ -90,10 +90,13 @@ void encoder_level_init(zigbee_switch_cluster *cluster) {
     hal_tasks_init(&flush_task);
 }
 
-void encoder_level_on_step(void *param, int8_t direction) {
-    uint32_t now      = hal_millis();
-    uint32_t interval = now - last_step_ms;
-    uint8_t  step     = ENCODER_SLOW_STEP_SIZE;
+void encoder_level_on_step(void *param, int8_t detents) {
+    uint32_t now       = hal_millis();
+    uint8_t  count     = detents > 0 ? detents : -detents;
+    int8_t   direction = detents > 0 ? 1 : -1;
+    // several detents delivered together: the time since the last delivery is shared between them
+    uint32_t interval  = (now - last_step_ms) / count;
+    uint8_t  step      = ENCODER_SLOW_STEP_SIZE;
 
     if (stepped_once) {
         for (uint8_t i = 0; i < sizeof(encoder_speeds) / sizeof(encoder_speeds[0]); i++) {
@@ -111,7 +114,7 @@ void encoder_level_on_step(void *param, int8_t direction) {
     if ((direction > 0 && pending_units < 0) || (direction < 0 && pending_units > 0)) {
         pending_units = 0;
     }
-    pending_units += direction * step;
+    pending_units += (int16_t)direction * step * count;
 
     uint32_t since_send = now - last_send_ms;
     if (!sent_once || since_send >= ENCODER_MIN_SEND_INTERVAL_MS) {

@@ -80,14 +80,17 @@ void hal_gpio_callback(hal_gpio_pin_t gpio_pin, gpio_callback_t callback,
  */
 void hal_gpio_unreg_callback(hal_gpio_pin_t gpio_pin);
 
+typedef void (*gpio_pair_isr_t)(void *arg, uint8_t level_a, uint8_t level_b);
+
 /**
- * Levels of two pins as they were inside the last GPIO interrupt, right after the edge that
- * raised it (the callbacks run later, when the lines may have changed again).
- * @return 1 if the levels come from an interrupt that was not reported yet, 0 if there is no
- *         such snapshot (then *level_a and *level_b are left unchanged)
+ * Call `handler` inside the GPIO interrupt on every edge of two input pins, with their current
+ * levels. For signals that change faster than the delayed callbacks of hal_gpio_callback are
+ * delivered (rotary encoders). The handler must be short; it may schedule a task.
+ * The pins also wake the device from sleep. One pair per device.
+ * @return 1 if the platform does this, 0 if not (use hal_gpio_callback instead)
  */
-uint8_t hal_gpio_irq_levels(hal_gpio_pin_t pin_a, hal_gpio_pin_t pin_b,
-                            uint8_t *level_a, uint8_t *level_b);
+uint8_t hal_gpio_isr_pair(hal_gpio_pin_t pin_a, hal_gpio_pin_t pin_b,
+                          gpio_pair_isr_t handler, void *arg);
 
 /**
  * Parse pin string ("A5", "B10") to pin identifier

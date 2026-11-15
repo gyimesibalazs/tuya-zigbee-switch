@@ -92,16 +92,36 @@ static void gpio_dispatch_handler(void *arg) {
 
 static u8 pause = 3;
 
-// input registers of all ports at the time of the last interrupt
-static volatile uint32_t irq_levels       = 0;
-static volatile uint8_t  irq_levels_fresh = 0;
+// A pair of pins decoded inside the interrupt (hal_gpio_isr_pair)
+#define PAIR_REARM_TRIES    8
+
+static hal_gpio_pin_t  pair_pin_a   = HAL_INVALID_PIN;
+static hal_gpio_pin_t  pair_pin_b   = HAL_INVALID_PIN;
+static gpio_pair_isr_t pair_handler = NULL;
+static void *          pair_arg     = NULL;
+
+// Report the levels and arm each pin for its next edge. The interrupt is edge triggered with one
+// polarity per pin, so it is set to the opposite of the level just read; if a line changed while
+// this was done, do it again.
+static void pair_update(void) {
+    if (pair_handler == NULL) {
+        return;
+    }
+    for (uint8_t i = 0; i < PAIR_REARM_TRIES; i++) {
+        uint8_t a = hal_gpio_read(pair_pin_a);
+        uint8_t b = hal_gpio_read(pair_pin_b);
+
+        drv_gpio_irq_set((u32)pair_pin_a, a ? GPIO_FALLING_EDGE : GPIO_RISING_EDGE);
+        drv_gpio_irq_set((u32)pair_pin_b, b ? GPIO_FALLING_EDGE : GPIO_RISING_EDGE);
+        pair_handler(pair_arg, a, b);
+        if (hal_gpio_read(pair_pin_a) == a && hal_gpio_read(pair_pin_b) == b) {
+            break;
+        }
+    }
+}
 
 static void gpio_isr_callback(void) {
-    uint32_t levels = 0;
-
-    drv_gpio_read_all((uint8_t *)&levels);
-    irq_levels       = levels;
-    irq_levels_fresh = 1;
+    pair_update();
     // Schedule with small delay, and disable further IRQs until dispatched
     // So that constantly bouncing pins don't flood the system with interrupts
     hal_tasks_schedule(&gpio_dispatch_task, pause);
@@ -168,15 +188,18 @@ void hal_gpio_callback(hal_gpio_pin_t gpio_pin, gpio_callback_t callback,
     drv_gpio_irq_en((u32)gpio_pin);
 }
 
-uint8_t hal_gpio_irq_levels(hal_gpio_pin_t pin_a, hal_gpio_pin_t pin_b,
-                            uint8_t *level_a, uint8_t *level_b) {
-    if (!irq_levels_fresh) {
-        return 0;
-    }
-    uint32_t levels = irq_levels;
-    irq_levels_fresh = 0;
-    *level_a         = (levels & pin_to_mask(pin_a)) ? 1 : 0;
-    *level_b         = (levels & pin_to_mask(pin_b)) ? 1 : 0;
+uint8_t hal_gpio_isr_pair(hal_gpio_pin_t pin_a, hal_gpio_pin_t pin_b,
+                          gpio_pair_isr_t handler, void *arg) {
+    gpio_dispatch_init();
+    init_isr();
+
+    pair_pin_a   = pin_a;
+    pair_pin_b   = pin_b;
+    pair_arg     = arg;
+    pair_handler = handler;
+    pair_update();
+    drv_gpio_irq_en((u32)pin_a);
+    drv_gpio_irq_en((u32)pin_b);
     return 1;
 }
 
@@ -197,9 +220,26 @@ void telink_gpio_reinit_interrupts(void) {
     is_isr_initialized = false;
     init_isr();
     gpio_dispatch_handler(NULL); // Trigger all, as we may slept through gpio change
+    if (pair_handler != NULL) {
+        // same for the pair: read what happened while asleep, arm the edges again
+        pair_update();
+        drv_gpio_irq_en((u32)pair_pin_a);
+        drv_gpio_irq_en((u32)pair_pin_b);
+    }
+}
+
+// For the main loop: the pair is in the middle of a cycle (a line is away from its rest level).
+// Sleeping now would cost a wake-up per edge and lose edges.
+bool telink_gpio_pair_active(void) {
+    return pair_handler != NULL &&
+           (!hal_gpio_read(pair_pin_a) || !hal_gpio_read(pair_pin_b));
 }
 
 void telink_gpio_hal_setup_wake_ups() {
+    if (pair_handler != NULL) {
+        cpu_set_gpio_wakeup(pair_pin_a, hal_gpio_read(pair_pin_a) ? 0 : 1, 1);
+        cpu_set_gpio_wakeup(pair_pin_b, hal_gpio_read(pair_pin_b) ? 0 : 1, 1);
+    }
     for (gpio_callback_info_t *info = gpio_callbacks;
          info < gpio_callbacks + MAX_GPIO_CALLBACKS; info++) {
         if (info->gpio_pin == HAL_INVALID_PIN) {

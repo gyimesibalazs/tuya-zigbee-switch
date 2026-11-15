@@ -20,7 +20,8 @@
 int real_main(startup_state_e state);
 
 extern uint8_t relay_clusters_cnt;
-bool telink_stay_awake(void); // hal/system.c
+bool telink_stay_awake(void);       // hal/system.c
+bool telink_gpio_pair_active(void); // hal/gpio_interrupts.c
 
 // Battery powered remote: has a battery pin, or (end device builds) no relay to keep driven.
 static bool is_low_power_device(void) {
@@ -100,7 +101,8 @@ int real_main(startup_state_e state) {
         drv_wd_clear();
 
 #if PM_ENABLE
-        if (!tl_stackBusy() && zb_isTaskDone() && !telink_stay_awake()) {
+        if (!tl_stackBusy() && zb_isTaskDone() && !telink_stay_awake() &&
+            !telink_gpio_pair_active()) {
             telink_gpio_hal_setup_wake_ups();
             // Only use deep retention for battery devices,
             // as it messes with GPIO output state, and relays cannot be

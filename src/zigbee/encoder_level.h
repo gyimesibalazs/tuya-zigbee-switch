@@ -8,7 +8,7 @@
  * from the endpoint of a switch to its bindings. */
 void encoder_level_init(zigbee_switch_cluster *cluster);
 
-/* encoder_callback_t: param is ignored, direction +1 = brighter, -1 = darker */
-void encoder_level_on_step(void *param, int8_t direction);
+/* encoder_callback_t: param is ignored, detents > 0 = brighter, < 0 = darker */
+void encoder_level_on_step(void *param, int8_t detents);
 
 #endif

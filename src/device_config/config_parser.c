@@ -434,6 +434,12 @@ void network_indicator_on_network_status_change(
     }
 }
 
+void peripherals_poll(void) {
+    if (encoders_cnt > 0) {
+        encoder_poll(&encoders[0]);
+    }
+}
+
 void peripherals_init() {
     for (int index = 0; index < buttons_cnt; index++) {
         btn_init(&buttons[index]);

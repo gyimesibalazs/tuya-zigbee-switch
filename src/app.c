@@ -58,6 +58,7 @@ static bool boot_announce_sent = false;
 
 void app_task() {
     hal_millis(); // keeps the millisecond clock running across the wraps of the hardware timer
+    peripherals_poll();
 #ifdef END_DEVICE
     poll_control_cluster_update();
 #endif
