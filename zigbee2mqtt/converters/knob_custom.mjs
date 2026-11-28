@@ -19,7 +19,14 @@ export default [
         extend: [
             m.commandsOnOff(),
             m.commandsLevelCtrl(),
-            m.battery({voltage: true}),
+            // the voltage is reported too (at most hourly, on a change of 0.1 V, at least every
+            // 12 hours); without it Zigbee2MQTT showed the value read at pairing.
+            // Reconfigure the knob (turn it first) after changing this.
+            m.battery({
+                voltage: true,
+                voltageReporting: true,
+                voltageReportingConfig: {min: 3600, max: 43200, change: 1},
+            }),
             // Basic cluster, custom attribute 0xff04 (int8): radio transmit power.
             // The knob sleeps: turn it while changing the value, so that it is awake to take it.
             // Basic cluster, custom attribute 0xff05 (uint16): time between two commands while turning.

@@ -74,9 +74,7 @@ uint8_t allow_simultaneous_latching_pulses = 0;
 uint8_t relay_pulse_ms = 100;
 
 battery_t battery = {
-    .pin         = HAL_INVALID_PIN,
-    .voltage_min =            2000,
-    .voltage_max =            3000,
+    .pin = HAL_INVALID_PIN,
 };
 
 uint32_t parse_int(const char *s);

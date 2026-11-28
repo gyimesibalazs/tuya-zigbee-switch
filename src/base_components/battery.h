@@ -5,9 +5,8 @@
 
 typedef struct {
     hal_gpio_pin_t pin;
-    uint16_t       voltage_min;
-    uint16_t       voltage_max;
-    uint16_t       charge_range;
+    uint16_t       charge_range;  // value of a full cell (200 = 100 % in ZCL 0.5 % steps)
+    uint16_t       filtered_mv;   // last reported voltage, 0 = none yet
 } battery_t;
 
 typedef struct {
