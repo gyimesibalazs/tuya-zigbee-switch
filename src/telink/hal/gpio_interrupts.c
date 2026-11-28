@@ -164,7 +164,9 @@ static void pair_irq_enable(void) {
 
 static void pair_unmute(void *arg) {
     pair_muted = false;
+    u32 r = irq_disable(); // the interrupt of another pin runs pair_update() too
     pair_update();
+    irq_restore(r);
     if (!pair_muted) {
         pair_irq_enable();
     }
