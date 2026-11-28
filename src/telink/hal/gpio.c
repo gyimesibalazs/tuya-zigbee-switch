@@ -106,6 +106,15 @@ void telink_gpio_to_pull_for_deep_retention() {
     // as telink doesn't support true GPIO output retention.
     for (uint8_t i = 0; i < gpio_config_cnt; i++) {
         if (gpio_configs[i].is_input) {
+            // An input held low by a closed contact (encoder resting between detents, a held
+            // button) would draw ~0.3 mA through the 10k pull-up for the whole sleep. The 1M
+            // pull-up still pulls the line high (in microseconds) when the contact opens, which
+            // is what the wake-up waits for. telink_gpio_reinit_after_deep_retention() puts the
+            // 10k back.
+            GPIO_PinTypeDef telink_pin = (GPIO_PinTypeDef)gpio_configs[i].pin;
+            if (gpio_configs[i].pull == HAL_GPIO_PULL_UP && !gpio_read(telink_pin)) {
+                gpio_setup_up_down_resistor(telink_pin, PM_PIN_PULLUP_1M);
+            }
             continue;
         }
         GPIO_PinTypeDef  telink_pin = (GPIO_PinTypeDef)gpio_configs[i].pin;
