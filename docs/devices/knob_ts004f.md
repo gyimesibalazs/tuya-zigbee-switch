@@ -58,12 +58,15 @@ make -C src/telink build \
     DEVICE_TYPE=end_device \
     CONFIG_STR="gwkzibhs;TS004F-knob;SA1u;ED4D7u;IC4i;BTB0;M;" \
     IMAGE_TYPE=47100 \
-    VERSION_STR=1.1.3-knob5 FILE_VERSION=0x11033005 NVM_MIGRATIONS_VERSION=1 \
+    VERSION_STR=1.1.3-knob9 FILE_VERSION=0x11033009 NVM_MIGRATIONS_VERSION=1 \
     BIN_FILE=../../out/knob.bin
 
 python3 src/telink/make_ota.py create-ota --manufacturer-id 0x1141 --image-type 47100 \
     out/knob.bin out/knob.zigbee
 ```
+
+The file version is `0x1103300N` for `1.1.3-knobN`: an OTA update is only offered for a higher
+one.
 
 Config string:
 
@@ -112,11 +115,26 @@ factory new.
   the next one, so none is lost and nothing waits for the knob to stop.
 - Short press: `Toggle` (On/Off). Long press: `Move (with On/Off)`, release: `Stop`
   (the firmware's usual momentary switch behaviour).
-- The LED blinks while the knob has no network and flashes on a press.
-- Battery voltage and percentage on the Power Configuration cluster, 3.0 V = 100 %,
-  2.0 V = 0 %, refreshed every 5 minutes.
+- The LED blinks 30 times (half a minute) after each network status change while the knob has
+  no network, and flashes on a press.
+- Battery voltage and percentage on the Power Configuration cluster, refreshed every 5 minutes
+  (see [Battery](#battery)).
 - The knob stays awake for 3 seconds after the last detent, then goes to deep retention.
   Button and encoder lines wake it up.
+- A knob left between two detents can rest with a contact closed. It goes to sleep anyway, 1 s
+  after the last change of the encoder lines, and wakes up when the line returns high. While it
+  sleeps, a line held low has the 1 MΩ pull-up instead of the 10 kΩ one (about 3 µA instead of
+  0.3 mA through the closed contact).
+- A chattering contact (48 changes of the encoder lines without a completed detent, each within
+  1 s of the previous one) switches the encoder interrupts off for 2 s, doubled on every repeat
+  up to 64 s; the next completed detent resets this. Turns are not seen while they are off.
+- Network: when it has no network, or has lost its parent, the knob makes 3 attempts one after
+  the other, then pauses 1, 5, 15 and 60 minutes (60 minutes up to 8 pauses, about 5 hours in
+  all) between attempts, then stops trying. A press or a turn starts again from the beginning;
+  the command of that press or turn itself is lost.
+- It asks for an OTA image every 12 hours. An update started from Zigbee2MQTT does not wait for
+  this (see [OTA on the coin cell](#ota-on-the-coin-cell)). The "no image" answer does not start
+  fast polling.
 
 ### How the encoder is read
 
@@ -177,7 +195,37 @@ max: 30
 Without the wait, steps that arrive in quick succession all start from the same old
 brightness and most of them are lost.
 
+## Battery
+
+The ZCL battery voltage has 0.1 V steps. Each refresh averages 8 ADC readings. A lower result
+is followed half way per refresh, because a reading taken next to a transmission is too low
+(the coin cell sags under the radio); a higher one is taken at once (recovery, new cell). The
+percentage follows the lithium coin cell curve of zigbee-herdsman-converters (`3V_2100`):
+
+| Voltage | 3.0 V | 2.9 V | 2.74 V | 2.44 V | 2.1 V |
+|---|---|---|---|---|---|
+| Remaining | 100 % | 42 % | 18 % | 6 % | 0 % |
+
+This applies to every firmware build with a battery pin; the one 2 × AAA device in
+`device_db.yaml` reads low in the middle of its life with it.
+
+The converter configures reporting of the voltage (at most hourly, on a change of 0.1 V, at
+least every 12 hours). After updating the converter, turn the knob and press Reconfigure in
+Zigbee2MQTT, otherwise the voltage stays at the value read at pairing.
+
 ## OTA on the coin cell
+
+`1.1.3-knob8` and earlier were sent with the image in the request, without an OTA index
+(Zigbee2MQTT keeps a copy in its `ota/` folder):
+
+```json
+topic   zigbee2mqtt/bridge/request/device/ota_update/update
+payload {"id": "<ieee address>", "hex": {"data": "<the .zigbee file as hex>", "file_name": "knob-1.1.3-knob9.zigbee"}}
+```
+
+The knob gets the Image Notify from its parent only when it polls: turn it right after
+sending the request (and again if nothing starts within a minute). From then on it asks for the
+blocks by itself.
 
 Measured with firmware `knob3` (153 kB image):
 
@@ -207,5 +255,7 @@ and a short long-poll interval drains the cell.
 
 - No `device_db.yaml` entry, so the board build, the generated converters and the OTA index
   do not know the knob yet.
-- The current drawn asleep and while turning was not measured.
+- The current drawn asleep and while turning was not measured, so the effect of the battery
+  changes in `knob9` (sleep with a contact closed, 1 MΩ pull-up, network retry pauses, OTA query
+  twice a day) is not measured either.
 - Only one device was tested.
