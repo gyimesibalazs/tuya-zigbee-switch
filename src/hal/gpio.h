@@ -80,13 +80,16 @@ void hal_gpio_callback(hal_gpio_pin_t gpio_pin, gpio_callback_t callback,
  */
 void hal_gpio_unreg_callback(hal_gpio_pin_t gpio_pin);
 
-typedef void (*gpio_pair_isr_t)(void *arg, uint8_t level_a, uint8_t level_b);
+/* Returns nonzero when these levels completed a step (an encoder detent). */
+typedef uint8_t (*gpio_pair_isr_t)(void *arg, uint8_t level_a, uint8_t level_b);
 
 /**
  * Call `handler` inside the GPIO interrupt on every edge of two input pins, with their current
  * levels. For signals that change faster than the delayed callbacks of hal_gpio_callback are
  * delivered (rotary encoders). The handler must be short; it may schedule a task.
  * The pins also wake the device from sleep. One pair per device.
+ * Many level changes without a completed step (a chattering contact) may switch the interrupts
+ * of the pair off for a while.
  * @return 1 if the platform does this, 0 if not (use hal_gpio_callback instead)
  */
 uint8_t hal_gpio_isr_pair(hal_gpio_pin_t pin_a, hal_gpio_pin_t pin_b,

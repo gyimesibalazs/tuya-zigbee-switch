@@ -55,8 +55,12 @@ void encoder_feed(encoder_t *encoder, uint8_t level_a, uint8_t level_b) {
     }
 }
 
-static void encoder_isr_feed(void *arg, uint8_t level_a, uint8_t level_b) {
-    encoder_feed((encoder_t *)arg, level_a, level_b);
+static uint8_t encoder_isr_feed(void *arg, uint8_t level_a, uint8_t level_b) {
+    encoder_t *encoder  = (encoder_t *)arg;
+    uint8_t    produced = encoder->produced;
+
+    encoder_feed(encoder, level_a, level_b);
+    return encoder->produced != produced;
 }
 
 // without interrupt level decoding: the ordinary, delayed GPIO callbacks

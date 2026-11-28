@@ -100,6 +100,28 @@ static hal_gpio_pin_t  pair_pin_b   = HAL_INVALID_PIN;
 static gpio_pair_isr_t pair_handler = NULL;
 static void *          pair_arg     = NULL;
 
+// A line that stays low this long after the last level change is a contact resting closed (knob
+// left between two detents), not a detent in progress: the device may sleep again. Well above the
+// time between the edges of one detent, even when turned slowly.
+#define PAIR_IDLE_US           1000000
+// This many level changes without a completed step, each less than PAIR_IDLE_US after the
+// previous one, is a chattering contact: the pair interrupts are switched off for
+// PAIR_MUTE_MIN_MS, doubled on every repeat up to PAIR_MUTE_MAX_MS, so that it cannot keep the
+// device awake. A quick turn completes a step every 4 level changes.
+#define PAIR_CHATTER_CHANGES    48
+#define PAIR_MUTE_MIN_MS        2000
+#define PAIR_MUTE_MAX_MS        64000
+
+static uint8_t       pair_levels    = 0xff;  // (a << 1) | b as last given to the handler
+static volatile u32  pair_change_tick;       // clock_time() of the last level change
+static volatile bool pair_change_recent = false;
+static uint8_t       pair_changes_without_step = 0;
+static bool          pair_muted   = false;
+static uint32_t      pair_mute_ms = PAIR_MUTE_MIN_MS;
+static hal_task_t    pair_unmute_task;
+
+static void pair_mute(void);
+
 // Report the levels and arm each pin for its next edge. The interrupt is edge triggered with one
 // polarity per pin, so it is set to the opposite of the level just read; if a line changed while
 // this was done, do it again.
@@ -113,15 +135,58 @@ static void pair_update(void) {
 
         drv_gpio_irq_set((u32)pair_pin_a, a ? GPIO_FALLING_EDGE : GPIO_RISING_EDGE);
         drv_gpio_irq_set((u32)pair_pin_b, b ? GPIO_FALLING_EDGE : GPIO_RISING_EDGE);
-        pair_handler(pair_arg, a, b);
+        uint8_t levels = (a << 1) | b;
+        if (levels != pair_levels) {
+            if (!pair_change_recent || clock_time_exceed(pair_change_tick, PAIR_IDLE_US)) {
+                pair_changes_without_step = 0;
+            }
+            pair_levels        = levels;
+            pair_change_tick   = clock_time();
+            pair_change_recent = true;
+            if (pair_handler(pair_arg, a, b)) {
+                pair_changes_without_step = 0;
+                pair_mute_ms = PAIR_MUTE_MIN_MS;
+            } else if (++pair_changes_without_step >= PAIR_CHATTER_CHANGES) {
+                pair_mute();
+                return;
+            }
+        }
         if (hal_gpio_read(pair_pin_a) == a && hal_gpio_read(pair_pin_b) == b) {
             break;
         }
     }
 }
 
-static void gpio_isr_callback(void) {
+static void pair_irq_enable(void) {
+    drv_gpio_irq_en((u32)pair_pin_a);
+    drv_gpio_irq_en((u32)pair_pin_b);
+}
+
+static void pair_unmute(void *arg) {
+    pair_muted = false;
     pair_update();
+    if (!pair_muted) {
+        pair_irq_enable();
+    }
+}
+
+// May run inside the interrupt.
+static void pair_mute(void) {
+    drv_gpio_irq_dis((u32)pair_pin_a);
+    drv_gpio_irq_dis((u32)pair_pin_b);
+    pair_muted                = true;
+    pair_change_recent        = false;
+    pair_changes_without_step = 0;
+    hal_tasks_schedule(&pair_unmute_task, pair_mute_ms);
+    if (pair_mute_ms < PAIR_MUTE_MAX_MS) {
+        pair_mute_ms *= 2;
+    }
+}
+
+static void gpio_isr_callback(void) {
+    if (!pair_muted) {
+        pair_update();
+    }
     // Schedule with small delay, and disable further IRQs until dispatched
     // So that constantly bouncing pins don't flood the system with interrupts
     hal_tasks_schedule(&gpio_dispatch_task, pause);
@@ -197,9 +262,13 @@ uint8_t hal_gpio_isr_pair(hal_gpio_pin_t pin_a, hal_gpio_pin_t pin_b,
     pair_pin_b   = pin_b;
     pair_arg     = arg;
     pair_handler = handler;
+    pair_unmute_task.handler = pair_unmute;
+    pair_unmute_task.arg     = NULL;
+    hal_tasks_init(&pair_unmute_task);
     pair_update();
-    drv_gpio_irq_en((u32)pin_a);
-    drv_gpio_irq_en((u32)pin_b);
+    if (!pair_muted) {
+        pair_irq_enable();
+    }
     return 1;
 }
 
@@ -220,23 +289,35 @@ void telink_gpio_reinit_interrupts(void) {
     is_isr_initialized = false;
     init_isr();
     gpio_dispatch_handler(NULL); // Trigger all, as we may slept through gpio change
-    if (pair_handler != NULL) {
+    if (pair_handler != NULL && !pair_muted) {
         // same for the pair: read what happened while asleep, arm the edges again
         pair_update();
-        drv_gpio_irq_en((u32)pair_pin_a);
-        drv_gpio_irq_en((u32)pair_pin_b);
+        if (!pair_muted) {
+            pair_irq_enable();
+        }
     }
 }
 
-// For the main loop: the pair is in the middle of a cycle (a line is away from its rest level).
-// Sleeping now would cost a wake-up per edge and lose edges.
+// For the main loop: the pair is in the middle of a cycle (a line is away from its rest level and
+// changed recently). Sleeping now would cost a wake-up per edge and lose edges. A line that has
+// been low for longer than PAIR_IDLE_US does not count: the knob rests with a contact closed, and
+// the wake-up on the opposite level (telink_gpio_hal_setup_wake_ups) catches the next change.
 bool telink_gpio_pair_active(void) {
-    return pair_handler != NULL &&
-           (!hal_gpio_read(pair_pin_a) || !hal_gpio_read(pair_pin_b));
+    if (pair_handler == NULL || pair_muted ||
+        (hal_gpio_read(pair_pin_a) && hal_gpio_read(pair_pin_b))) {
+        return false;
+    }
+    u32  r      = irq_disable();
+    bool active = pair_change_recent && !clock_time_exceed(pair_change_tick, PAIR_IDLE_US);
+    if (!active) {
+        pair_change_recent = false; // also keeps a wrap of clock_time() from reviving it
+    }
+    irq_restore(r);
+    return active;
 }
 
 void telink_gpio_hal_setup_wake_ups() {
-    if (pair_handler != NULL) {
+    if (pair_handler != NULL && !pair_muted) {
         cpu_set_gpio_wakeup(pair_pin_a, hal_gpio_read(pair_pin_a) ? 0 : 1, 1);
         cpu_set_gpio_wakeup(pair_pin_b, hal_gpio_read(pair_pin_b) ? 0 : 1, 1);
     }
