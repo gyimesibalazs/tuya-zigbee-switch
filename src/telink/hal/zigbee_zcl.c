@@ -158,8 +158,20 @@ static void zcl_incoming_message_callback(zclIncoming_t *pInHdlrMsg) {
     }
 }
 
+// Frames that need no quick follow-up, so they must not start fast polling: the "no image"
+// answer to the periodic OTA query. Fast polling after it cost a battery device 10 seconds of
+// polls twice a second at every query.
+static bool is_quiet_frame(apsdeDataInd_t *ind) {
+    if (ind->indInfo.cluster_id != ZCL_CLUSTER_OTA || ind->asduLen < 4 ||
+        (ind->asdu[0] & ZCL_FRAME_CONTROL_MANU_SPECIFIC) ||
+        (ind->asdu[0] & 0x03) != ZCL_FRAME_TYPE_SPECIFIC_CMD) {
+        return false;
+    }
+    return ind->asdu[2] == ZCL_CMD_OTA_QUERY_NEXT_IMAGE_RSP && ind->asdu[3] != ZCL_STA_SUCCESS;
+}
+
 static void af_rx_callback(void *arg) {
-    if (zcl_activity_callback != NULL) {
+    if (zcl_activity_callback != NULL && !is_quiet_frame((apsdeDataInd_t *)arg)) {
         zcl_activity_callback();
     }
     zcl_rx_handler(arg);

@@ -40,7 +40,12 @@ void ota_process_msg_callback(u8 evt, u8 status) {
         if (status == ZCL_STA_SUCCESS) {
             ota_mcuReboot();
         } else {
+#ifdef ZB_ED_ROLE
+            // this query also resumes the failed download; 5 minutes for ever drained the cell
+            ota_queryStart(OTA_QUERY_INTERVAL);
+#else
             ota_queryStart(OTA_PERIODIC_QUERY_INTERVAL);
+#endif
         }
     }
 }

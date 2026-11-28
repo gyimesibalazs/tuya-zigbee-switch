@@ -13,7 +13,13 @@
 #define MAX_IN_CLUSTERS       32
 #define MAX_OUT_CLUSTERS      32
 #define MAX_ATTRS             128
-#define OTA_QUERY_INTERVAL    15 * 60 // 15 minutes
+#ifdef ZB_ED_ROLE
+// Seconds (u16). Battery devices: twice a day. An update started from the coordinator does not
+// wait for this query: its Image Notify makes the device ask at once.
+#define OTA_QUERY_INTERVAL    (12 * 3600)
+#else
+#define OTA_QUERY_INTERVAL    (15 * 60) // 15 minutes
+#endif
 
 // Network module functions (implemented in zigbee_network.c)
 void telink_zigbee_hal_network_init(void);
