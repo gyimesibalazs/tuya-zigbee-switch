@@ -34,7 +34,9 @@ void network_indicator_not_connected(network_indicator_t *indicator) {
     led_t **led = indicator->leds;
 
     while (*led != NULL && (led - indicator->leds) < 4) {
-        if ((*led)->blink_times_left != LED_BLINK_FOREVER) {
+        if (indicator->not_connected_blinks != 0) {
+            led_blink(*led, 500, 500, indicator->not_connected_blinks);
+        } else if ((*led)->blink_times_left != LED_BLINK_FOREVER) {
             led_blink(*led, 500, 500, LED_BLINK_FOREVER);
         }
         led++;

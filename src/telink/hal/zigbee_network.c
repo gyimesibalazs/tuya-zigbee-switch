@@ -8,6 +8,7 @@
 
 #include "telink_size_t_hack.h"
 
+#include "hal/tasks.h"
 #include "hal/zigbee.h"
 #include "telink_zigbee_hal.h"
 #include "version_cfg.h"
@@ -62,6 +63,100 @@ static bdb_appCb_t device_bdb_cb = {
     NULL,
 };
 
+#ifdef ZB_ED_ROLE
+// Battery devices: joining (factory new) and rejoining (parent lost) are retried at growing
+// intervals and given up after the last one, until a button or the encoder is used
+// (telink_zigbee_network_user_input). Every attempt scans the channels with the receiver on;
+// retrying without a pause while the network was away emptied a coin cell in days.
+#define NETWORK_QUICK_TRIES    3 // attempts one after the other before the first pause
+static const uint16_t network_retry_delays_s[] = { 60, 300, 900, 3600, 3600, 3600, 3600, 3600 };
+#define NETWORK_RETRY_DELAYS \
+    (sizeof(network_retry_delays_s) / sizeof(network_retry_delays_s[0]))
+
+static uint8_t       network_attempts = 0;    // since the last success or user input
+static bool          network_retry_wait = false; // pausing, or given up
+static bool          network_retry_due  = false; // the pause is over: the next attempt may start
+static bool          network_rejoin_pending = false;
+static volatile bool network_user_input     = false;
+static hal_task_t    network_retry_task;
+
+static void network_rejoin(void);
+
+// true: start an attempt now. false: not now; network_retry_task starts the pause or user input
+// ends it.
+static bool network_retry_take(void) {
+    if (network_retry_wait) {
+        return false;
+    }
+    if (network_attempts < NETWORK_QUICK_TRIES || network_retry_due) {
+        network_retry_due = false;
+        if (network_attempts < 0xff) {
+            network_attempts++;
+        }
+        return true;
+    }
+    uint8_t pause = network_attempts - NETWORK_QUICK_TRIES;
+    network_retry_wait = true;
+    if (pause < NETWORK_RETRY_DELAYS) {
+        hal_tasks_schedule(&network_retry_task, (uint32_t)network_retry_delays_s[pause] * 1000);
+    } else {
+        printf("Network: giving up until a button is used\r\n");
+    }
+    return false;
+}
+
+static void network_retry_reset(void) {
+    hal_tasks_unschedule(&network_retry_task);
+    network_attempts   = 0;
+    network_retry_wait = false;
+    network_retry_due  = false;
+}
+
+static void network_retry_handler(void *arg) {
+    if (network_user_input) {
+        network_user_input = false;
+        network_retry_reset();
+    } else {
+        network_retry_wait = false;
+        network_retry_due  = true;
+    }
+    // steering is started again by app_task()
+    if (network_rejoin_pending) {
+        network_rejoin();
+    }
+}
+
+static void network_rejoin(void) {
+    network_rejoin_pending = true;
+    if (network_retry_take()) {
+        network_rejoin_pending = false;
+        zb_rejoinReq(zb_apsChannelMaskGet(), g_bdbAttrs.scanDuration);
+    }
+}
+
+static void network_on_joined(void) {
+    network_rejoin_pending = false;
+    network_retry_reset();
+}
+#else
+static void network_rejoin(void) {
+    zb_rejoinReqWithBackOff(zb_apsChannelMaskGet(), g_bdbAttrs.scanDuration);
+}
+
+static void network_on_joined(void) {
+}
+#endif
+
+// From the GPIO interrupt: a button or the encoder was used. Ends a pause of the retries.
+void telink_zigbee_network_user_input(void) {
+#ifdef ZB_ED_ROLE
+    if (network_retry_wait && !network_user_input) {
+        network_user_input = true;
+        hal_tasks_schedule(&network_retry_task, 1);
+    }
+#endif
+}
+
 static void notify_about_network_status_change() {
     if (network_status_change_callback != NULL) {
         network_status_change_callback(hal_zigbee_get_network_status());
@@ -85,7 +180,7 @@ void bdb_init_callback(u8 status, u8 joinedNetwork) {
         }
     } else {
         if (joinedNetwork) {
-            zb_rejoinReqWithBackOff(zb_apsChannelMaskGet(), g_bdbAttrs.scanDuration);
+            network_rejoin();
         }
     }
     notify_about_network_status_change();
@@ -95,6 +190,7 @@ void bdb_commissioning_callback(u8 status, void *arg) {
     printf("BDB commissioning callback, status: %d\r\n", status);
     switch (status) {
     case BDB_COMMISSION_STA_SUCCESS:
+        network_on_joined();
         ota_queryStart(OTA_QUERY_INTERVAL);
 #ifdef ZB_ED_ROLE
         // Need set poll rate manually,
@@ -124,11 +220,11 @@ void bdb_commissioning_callback(u8 status, void *arg) {
         break;
     case BDB_COMMISSION_STA_NO_SCAN_RESPONSE:
     case BDB_COMMISSION_STA_PARENT_LOST:
-        zb_rejoinReqWithBackOff(zb_apsChannelMaskGet(), g_bdbAttrs.scanDuration);
+        network_rejoin();
         break;
     case BDB_COMMISSION_STA_REJOIN_FAILURE:
         if (!zb_isDeviceFactoryNew()) {
-            zb_rejoinReqWithBackOff(zb_apsChannelMaskGet(), g_bdbAttrs.scanDuration);
+            network_rejoin();
         }
         break;
     default:
@@ -174,6 +270,11 @@ void hal_zigbee_start_network_steering(void) {
         // Mgmt_Permit_Joining_req and opens the whole network for 180 seconds.
         return;
     }
+#ifdef ZB_ED_ROLE
+    if (!network_retry_take()) {
+        return;
+    }
+#endif
     printf("Starting network steering\r\n");
     u8 res = bdb_networkSteerStart();
     if (res == 0) {
@@ -227,6 +328,11 @@ uint32_t hal_zigbee_get_poll_rate_ms(void) {
 // Internal interface functions
 
 void telink_zigbee_hal_network_init(void) {
+#ifdef ZB_ED_ROLE
+    network_retry_task.handler = network_retry_handler;
+    network_retry_task.arg     = NULL;
+    hal_tasks_init(&network_retry_task);
+#endif
     zb_init();
     radio_started = 1;
     zb_zdoCbRegister(&zdo_callbacks);

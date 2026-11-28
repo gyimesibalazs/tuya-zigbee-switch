@@ -455,6 +455,10 @@ void peripherals_init() {
         encoder_level_init(&switch_clusters[0]);
         encoder_init(&encoders[0]);
     }
+    if (battery.pin != HAL_INVALID_PIN) {
+        // half a minute after each change, not for as long as the network is away
+        network_indicator.not_connected_blinks = 30;
+    }
     if (hal_zigbee_get_network_status() == HAL_ZIGBEE_NETWORK_JOINED) {
         network_indicator_connected(&network_indicator);
         update_switch_clusters();

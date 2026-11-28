@@ -183,10 +183,13 @@ static void pair_mute(void) {
     }
 }
 
+void telink_zigbee_network_user_input(void); // hal/zigbee_network.c
+
 static void gpio_isr_callback(void) {
     if (!pair_muted) {
         pair_update();
     }
+    telink_zigbee_network_user_input();
     // Schedule with small delay, and disable further IRQs until dispatched
     // So that constantly bouncing pins don't flood the system with interrupts
     hal_tasks_schedule(&gpio_dispatch_task, pause);

@@ -18,6 +18,7 @@
 // Network module functions (implemented in zigbee_network.c)
 void telink_zigbee_hal_network_init(void);
 void telink_zigbee_hal_bdb_init(af_simple_descriptor_t *endpoint_descriptor);
+void telink_zigbee_network_user_input(void);
 
 // ZCL module functions (implemented in zigbee_zcl.c)
 void telink_zigbee_hal_zcl_init(hal_zigbee_endpoint *endpoints,
